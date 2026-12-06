@@ -151,3 +151,9 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+###### Local data (docker pipeline) ######
+# Recordings, bias files and calibration outputs stay on disk, not in git.
+docker/_out*/
+docker/_imucam_dry/
+docker/rec/

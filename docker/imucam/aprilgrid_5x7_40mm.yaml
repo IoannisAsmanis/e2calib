@@ -1,0 +1,12 @@
+# AprilGrid for the silky IMU-camera calibration: tag36h11, 5 x 7 tags.
+# Tag edge 40 mm, 10 cells of 4 mm (6 data + a 2-cell black border on each side, the Kalibr layout; Kalibr's detector
+# assumes the 2-cell border and cannot be told otherwise). Gap between tags 10 mm = 0.25 x 40 mm.
+# Layout: IDs 0..6 run along the long side, so a row holds 7 tags (tagCols 7) and there are 5 rows. Checked from the
+# 2026-12-06 drone recording's frames (IDs 0, 3, 6 on one line, 14..20 on the next but one).
+# TO VERIFY ON THE PRINTED BOARD: scale: 7 tags + 6 gaps = 340 mm along the long side, 5 tags + 4 gaps = 240 mm along
+# the short side.
+target_type: 'aprilgrid'
+tagCols: 7
+tagRows: 5
+tagSize: 0.04       # [m] outer edge of a tag's black border
+tagSpacing: 0.25    # gap / tagSize

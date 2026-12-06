@@ -1,0 +1,8 @@
+# VN-100T, Kalibr continuous-time noise model. Values: docs/IMU_NOISE_VN100_VS_BMI160.md section 7.4
+# (2 h settled static Allan run, x2 margin on white noise, upper-bound random walks).
+rostopic: /imu0
+update_rate: 800.0
+gyroscope_noise_density: 1.0e-4        # rad/s/sqrt(Hz)   measured 4.9e-5
+accelerometer_noise_density: 2.3e-3    # m/s^2/sqrt(Hz)   measured 1.13e-3
+gyroscope_random_walk: 3.0e-6          # rad/s^2/sqrt(Hz)
+accelerometer_random_walk: 1.0e-4      # m/s^3/sqrt(Hz)
