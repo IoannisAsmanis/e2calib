@@ -151,6 +151,7 @@ ENV HOME=/tmp \
     MPLBACKEND=Agg \
     MPLCONFIGDIR=/tmp/.matplotlib \
     QT_X11_NO_MITSHM=1 \
+    HWLOC_COMPONENTS=-gl \
     PYTHONUNBUFFERED=1
 
 WORKDIR /output

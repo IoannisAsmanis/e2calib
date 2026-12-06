@@ -109,16 +109,33 @@ class BiasTuner:
         value = min(value, max(hi, current)) if sign > 0 else max(value, min(lo, current))
         if value == current:
             return f'{name} at {"max" if sign > 0 else "min"} of allowed range [{lo}, {hi}]'
-        if not self.ll_biases.set(name, value):
-            return f'camera rejected {name}={value}'
+        error = self.try_set(name, value)
+        if error:
+            # Some plugins enforce the recommended range rather than the allowed one
+            # (e.g. SilkyEvCam bias_diff): step to its edge instead.
+            rec_lo, rec_hi = self.recommended[name]
+            edge = rec_hi if sign > 0 else rec_lo
+            if isinstance(edge, int) and edge != current and (edge - current) * sign > 0 \
+                    and not self.try_set(name, edge):
+                value = edge
+            else:
+                return f'camera rejected {name}={value}: {error}'
         actual = self.ll_biases.get(name)
-        if actual != value:
-            return f'{name}: set {value}, camera reports {actual}'
-        return f'{name} {current} -> {actual}'
+        # The sensor quantises bias values, so the applied value can differ slightly.
+        return f'{name} {current} -> {actual}' + (f' (requested {value})' if actual != value else '')
+
+    def try_set(self, name, value):
+        """Set a bias; returns None on success, otherwise the camera's reason."""
+        try:
+            return None if self.ll_biases.set(name, value) else 'not accepted'
+        except Exception as e:  # HAL raises on out-of-range values
+            return ' '.join(t for t in str(e).split() if t.strip('-')) or type(e).__name__
 
     def reset(self):
         for name in self.names:
-            self.ll_biases.set(name, self.initial[name])
+            error = self.try_set(name, self.initial[name])
+            if error:
+                print(f'warning: could not reset {name}: {error}')
 
     def draw(self, img, locked, message=''):
         import cv2
@@ -191,15 +208,21 @@ def main():
                  '(check the USB connection, udev rules and camera plugin)')
     hw = device.get_i_hw_identification()
     if hw is not None:
-        print('camera:', hw.get_serial(), hw.get_sensor_info())
+        info = hw.get_sensor_info()
+        print(f'camera: {hw.get_serial()}  sensor {info.name} v{info.major_version}.{info.minor_version}')
 
     ll_biases = device.get_i_ll_biases()
     if args.biases:
         if ll_biases is None:
             sys.exit('this camera does not expose biases')
         for name, value in read_bias_file(args.biases).items():
-            if not ll_biases.set(name, value):
-                print(f'warning: could not set bias {name}={value}')
+            try:
+                ok = ll_biases.set(name, value)
+            except Exception as e:  # HAL raises on out-of-range values
+                ok = False
+                print(' '.join(t for t in str(e).split() if t.strip('-')))
+            if not ok:
+                print(f'warning: could not set bias {name}={value}; keeping {ll_biases.get(name)}')
     tuner = BiasTuner(ll_biases) if ll_biases is not None else None
     if tuner is not None:
         print('biases (value, allowed range, recommended range):')
@@ -242,70 +265,80 @@ def main():
 
     last_print = time.monotonic()
     message, message_until = '', 0.0
-    for evs in mv_it:
-        now = time.monotonic()
-        elapsed = now - t_rec_start if recording else 0.0
-        if recording and args.duration and elapsed >= args.duration:
-            stop = True
-        if args.preview:
-            img = cv2.cvtColor(event_frame(evs, height, width), cv2.COLOR_GRAY2BGR)
-            status = f'REC {elapsed:6.1f}s' if recording else 'PREVIEW - SPACE to record'
-            cv2.putText(img, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
-                        (0, 0, 255) if recording else (0, 160, 0), 2)
-            cv2.putText(img, f'{evs.size * 30 / 1e6:5.2f} Mev/s', (10, height - 15),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 0), 2)
-            if tuner is not None:
-                tuner.draw(img, locked=recording, message=message if now < message_until else '')
-            cv2.imshow(window, img)
-            # GTK reports full keysyms with the modifier state in the high bits; keep the keysym.
-            key = cv2.waitKeyEx(1)
-            key = key & 0xFFFF if key != -1 else -1
-            if key == ord(' '):
-                if recording:
-                    stop = True
-                else:
-                    start_recording()
-            elif key in KEYS_QUIT:
+    disconnected = None
+    try:
+        for evs in mv_it:
+            now = time.monotonic()
+            elapsed = now - t_rec_start if recording else 0.0
+            if recording and args.duration and elapsed >= args.duration:
                 stop = True
-            elif tuner is not None and not recording and key != -1:
-                msg = None
-                if key in KEYS_NEXT:
-                    tuner.select(1)
-                elif key in KEYS_PREV:
-                    tuner.select(-1)
-                elif key in KEYS_INC:
-                    msg = tuner.adjust(1)
-                elif key in KEYS_DEC:
-                    msg = tuner.adjust(-1)
-                elif key == ord(']'):
-                    tuner.change_step(1)
-                elif key == ord('['):
-                    tuner.change_step(-1)
-                elif key == ord('r'):
-                    tuner.reset()
-                    msg = 'biases reset'
-                elif key == ord('s'):
-                    write_bias_file(save_biases_path, tuner.values())
-                    msg = f'saved biases to {save_biases_path}'
-                elif args.debug_keys:
-                    msg = f'unmapped key 0x{key:04X}'
-                if msg:
-                    print(msg)
-                    message, message_until = msg, now + 3.0
-        elif now - last_print >= 1.0:
-            last_print = now
-            print(f'\r  {elapsed:6.1f}s  {evs.size * 30 / 1e6:5.2f} Mev/s', end='', flush=True)
-        if stop:
-            break
+            if args.preview:
+                img = cv2.cvtColor(event_frame(evs, height, width), cv2.COLOR_GRAY2BGR)
+                status = f'REC {elapsed:6.1f}s' if recording else 'PREVIEW - SPACE to record'
+                cv2.putText(img, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                            (0, 0, 255) if recording else (0, 160, 0), 2)
+                cv2.putText(img, f'{evs.size * 30 / 1e6:5.2f} Mev/s', (10, height - 15),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 0), 2)
+                if tuner is not None:
+                    tuner.draw(img, locked=recording, message=message if now < message_until else '')
+                cv2.imshow(window, img)
+                # GTK reports full keysyms with the modifier state in the high bits; keep the keysym.
+                key = cv2.waitKeyEx(1)
+                key = key & 0xFFFF if key != -1 else -1
+                if key == ord(' '):
+                    if recording:
+                        stop = True
+                    else:
+                        start_recording()
+                elif key in KEYS_QUIT:
+                    stop = True
+                elif tuner is not None and not recording and key != -1:
+                    msg = None
+                    if key in KEYS_NEXT:
+                        tuner.select(1)
+                    elif key in KEYS_PREV:
+                        tuner.select(-1)
+                    elif key in KEYS_INC:
+                        msg = tuner.adjust(1)
+                    elif key in KEYS_DEC:
+                        msg = tuner.adjust(-1)
+                    elif key == ord(']'):
+                        tuner.change_step(1)
+                    elif key == ord('['):
+                        tuner.change_step(-1)
+                    elif key == ord('r'):
+                        tuner.reset()
+                        msg = 'biases reset'
+                    elif key == ord('s'):
+                        write_bias_file(save_biases_path, tuner.values())
+                        msg = f'saved biases to {save_biases_path}'
+                    elif args.debug_keys:
+                        msg = f'unmapped key 0x{key:04X}'
+                    if msg:
+                        print(msg)
+                        message, message_until = msg, now + 3.0
+            elif now - last_print >= 1.0:
+                last_print = now
+                print(f'\r  {elapsed:6.1f}s  {evs.size * 30 / 1e6:5.2f} Mev/s', end='', flush=True)
+            if stop:
+                break
+    except RuntimeError as e:  # camera unplugged / USB error mid-stream
+        disconnected = ' '.join(str(e).split()) or 'unknown error'
 
+    if disconnected:
+        print(f'\ncamera stream stopped (disconnected?): {disconnected}')
     if recording:
-        stream.stop_log_raw_data()
-        size_mb = os.path.getsize(args.output) / 1e6
-        print(f'\nsaved {args.output} ({time.monotonic() - t_rec_start:.1f}s, {size_mb:.1f} MB)')
+        try:
+            stream.stop_log_raw_data()
+        except RuntimeError:
+            pass  # device already gone; the file holds everything received so far
+        size_mb = os.path.getsize(args.output) / 1e6 if os.path.exists(args.output) else 0
+        partial = ' - PARTIAL, recording was interrupted' if disconnected else ''
+        print(f'\nsaved {args.output} ({time.monotonic() - t_rec_start:.1f}s, {size_mb:.1f} MB){partial}')
     else:
         print('\nnothing recorded')
     del mv_it, device
-    return 0
+    return 1 if disconnected else 0
 
 
 if __name__ == '__main__':

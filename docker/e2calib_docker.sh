@@ -97,7 +97,9 @@ case "$1" in
                     shift 2 ;;
                 --preview)
                     [[ -n "$DISPLAY" ]] || die "--preview needs a display (DISPLAY is not set)"
-                    display_flags=(-e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix:ro)
+                    # HWLOC_COMPONENTS=-gl: Open MPI (pulled in by the system h5py) otherwise probes
+                    # GPUs through the X display at import time, which can hang under Xwayland.
+                    display_flags=(-e DISPLAY -e HWLOC_COMPONENTS=-gl -v /tmp/.X11-unix:/tmp/.X11-unix:ro)
                     if [[ -n "$XAUTHORITY" && -f "$XAUTHORITY" ]]; then
                         display_flags+=(-v "$XAUTHORITY:/tmp/.Xauthority:ro" -e XAUTHORITY=/tmp/.Xauthority)
                     fi
