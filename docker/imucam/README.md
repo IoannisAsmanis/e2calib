@@ -55,6 +55,10 @@ The bag needs the EVT3 event packets (`event_camera_msgs/EventPacket`) and the V
   - **Compared with Dec 6:** rotation 0.8–1.0°, translation 5–6 mm, time shift ≤ 0.3 ms. About 0.5° of the rotation
     is likely the principal-point change rather than the mount.
   - Output: `calib_imu/processed/nf1_2026-12-11-18-41-59_imucam/kalibr/imucam-camchain-imucam.yaml`.
+- **Reproduce** from the two bags, end to end (about 15 min on a GPU, 14 GB of output):
+  `docker/imucam/reproduce_2026-12-11.sh "/media/jackfrost/SANDISK SSD/ubuntu/dso" OUT_DIR`. It needs
+  `e2calib:latest` (`docker pull ioannisasmanis/e2calib:2026-12-14`, then tag it) and the ROS 2 image
+  `ov_msckf:silky_2026-11-06` for reading the bags. The checkerboard is `checkerboard_10x7_36mm.yaml`.
 - **Kalibr focal-length init** fails when no frame shows the whole board. Fix: `KALIBR_MANUAL_FOCAL_LENGTH_INIT=1`,
   with the guess (about 560) on stdin through `docker run -i`.
 

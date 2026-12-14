@@ -29,6 +29,9 @@ The [docker](docker/) folder contains an image that bundles the full pipeline: c
 #   --build-arg TORCH_FLAVOR=cpu    CPU-only PyTorch (smaller image)
 docker build -t e2calib:latest -f docker/Dockerfile .
 
+# Or pull the prebuilt image (GPU PyTorch, OpenEB with the SilkyEvCam plugin, Kalibr; built from this branch):
+docker pull ioannisasmanis/e2calib:2026-12-14 && docker tag ioannisasmanis/e2calib:2026-12-14 e2calib:latest
+
 # Calibrate: event file in, calibration out
 docker/e2calib_docker.sh /path/to/data.raw /path/to/output --target /path/to/target.yaml
 ```

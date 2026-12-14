@@ -1,0 +1,7 @@
+# The lab's checkerboard (intrinsics): 11 x 8 squares of 36 mm, i.e. 10 x 7 inner corners.
+# Kalibr detects it only when the whole board is in view.
+target_type: 'checkerboard'
+targetCols: 10            # inner corners along the width (squares - 1)
+targetRows: 7             # inner corners along the height
+rowSpacingMeters: 0.036   # square size [m]
+colSpacingMeters: 0.036
