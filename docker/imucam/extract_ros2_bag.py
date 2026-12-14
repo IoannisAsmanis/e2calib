@@ -4,10 +4,15 @@
 Runs in a ROS 2 Humble image that has event_camera_msgs and vectornav_msgs (ov_msckf:silky_*). Reads the bag only.
 
     extract_ros2_bag.py BAG_DIR OUT_DIR [--serial 00001095] [--events-topic T] [--common-topic T] [--time-topic T]
+                        [--imu-topic T]
 
 Topics: by default each is the bag's only topic of its type (event_camera_msgs/EventPacket, vectornav_msgs/CommonGroup,
 vectornav_msgs/TimeGroup), so any namespace works (/event_camera/events + /vectornav/raw/{common,time} from
 run_silky_live.sh, /neurofly1/{events,vectornav/raw/common,imu_sync} from the drone).
+
+Bags without the common group (the drone's flight recorder) fall back to the vn_sensor_msgs sensor_msgs/Imu topic
+(default: the only Imu topic named .../imu). Its values are the common group's imu_rate / imu_accel unchanged, and its
+header stamp equals that of the TimeGroup message from the same VN packet, which supplies timestartup.
 
 Writes to OUT_DIR:
   events.raw  the camera's EVT3 byte stream (EventPacket payloads concatenated in sequence order) behind a Prophesee
@@ -30,6 +35,7 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 
 TYPES = {'events': 'event_camera_msgs/msg/EventPacket',
+         'imu': 'sensor_msgs/msg/Imu',
          'common': 'vectornav_msgs/msg/CommonGroup',
          'time': 'vectornav_msgs/msg/TimeGroup'}
 
@@ -57,6 +63,7 @@ def main():
     ap.add_argument('--events-topic', default='')
     ap.add_argument('--common-topic', default='')
     ap.add_argument('--time-topic', default='')
+    ap.add_argument('--imu-topic', default='', help='sensor_msgs/Imu fallback when the bag has no CommonGroup topic')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
@@ -65,9 +72,19 @@ def main():
                 rosbag2_py.ConverterOptions('cdr', 'cdr'))
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
     EVENTS = pick_topic(types, 'events', a.events_topic)
-    COMMON = pick_topic(types, 'common', a.common_topic)
     TIME = pick_topic(types, 'time', a.time_topic)
-    print(f'topics: events {EVENTS}, common {COMMON}, time {TIME}')
+    use_imu = not a.common_topic and not any(ty == TYPES['common'] for ty in types.values())
+    if use_imu:
+        if a.imu_topic:
+            COMMON = pick_topic(types, 'imu', a.imu_topic)
+        else:
+            cands = sorted(t for t, ty in types.items() if ty == 'sensor_msgs/msg/Imu' and t.endswith('/imu'))
+            if len(cands) != 1:
+                sys.exit(f'no CommonGroup topic and {len(cands)} sensor_msgs/Imu topics named .../imu: pass --imu-topic')
+            COMMON = cands[0]
+    else:
+        COMMON = pick_topic(types, 'common', a.common_topic)
+    print(f'topics: events {EVENTS}, {"imu" if use_imu else "common"} {COMMON}, time {TIME}')
     reader.set_filter(rosbag2_py.StorageFilter(topics=[EVENTS, COMMON, TIME]))
     cls = {t: get_message(types[t]) for t in (EVENTS, COMMON, TIME)}
 
@@ -101,6 +118,11 @@ def main():
             body.write(buf)
             n_pkt += 1
             n_bytes += len(buf)
+        elif topic == COMMON and use_imu:
+            common['t_vn'].append(None)        # filled from the TimeGroup with the same header stamp
+            common['t_host'].append(stamp_ns(msg.header))
+            common['gyro'].append((msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z))
+            common['accel'].append((msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z))
         elif topic == COMMON:
             common['t_vn'].append(msg.timestartup)
             common['t_host'].append(stamp_ns(msg.header))
@@ -137,6 +159,15 @@ def main():
             out.write(chunk)
     os.remove(body_path)
 
+    unmatched = 0
+    if use_imu:
+        vn_of_host = dict(zip(timeg['t_host'], timeg['t_vn']))
+        common['t_vn'] = [vn_of_host.get(h) for h in common['t_host']]
+        keep = [i for i, v in enumerate(common['t_vn']) if v is not None]
+        unmatched = len(common['t_vn']) - len(keep)
+        common = {k: [v[i] for i in keep] for k, v in common.items()}
+        if not keep:
+            sys.exit('no IMU message has a TimeGroup message with the same header stamp')
     c = {k: np.asarray(v) for k, v in common.items()}
     t = {k: np.asarray(v) for k, v in timeg.items()}
     np.savez(os.path.join(a.out, 'vn.npz'),
@@ -149,7 +180,8 @@ def main():
     dt = np.diff(c['t_vn']) * 1e-9
     lines = [
         f'bag: {a.bag}',
-        f'topics: events {EVENTS}, common {COMMON}, time {TIME}',
+        f'topics: events {EVENTS}, {"imu" if use_imu else "common"} {COMMON}, time {TIME}'
+        + (f' (IMU paired with time by header stamp; {unmatched} unmatched, dropped)' if use_imu else ''),
         f'events: {n_pkt} packets, {n_bytes / 1e6:.1f} MB EVT3, {w}x{h}, frame_id {frame_id!r}, serial {serial}',
         f'  sequence gaps: {gaps} ({lost} packets lost)',
         f'  first time_base: {first_time_base}',

@@ -178,7 +178,8 @@ run_pipeline() {
     source "$KALIBR_WS/devel/setup.bash"
     log "Calibrating with Kalibr (model: $models)"
     # Kalibr writes its results next to the bag, so run it on a link inside calib_dir.
-    ln -sf "$bag" "$calib_dir/reconstruction.bag"
+    # Filesystems without symlinks (exFAT, FAT) get a copy instead.
+    ln -sf "$bag" "$calib_dir/reconstruction.bag" 2>/dev/null || cp "$bag" "$calib_dir/reconstruction.bag"
     # shellcheck disable=SC2086
     (cd "$calib_dir" && rosrun kalibr kalibr_calibrate_cameras \
         --bag "$calib_dir/reconstruction.bag" \

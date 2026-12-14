@@ -18,6 +18,9 @@ The bag needs the EVT3 event packets (`event_camera_msgs/EventPacket`) and the V
 (`vectornav_msgs/CommonGroup`, `TimeGroup` with `syncoutcnt`). Stage 1 finds each by type, so any namespace works:
 - `run_silky_live.sh` with `RECORD=1 SYNC=1`: `/event_camera/events`, `/vectornav/raw/common`, `/vectornav/raw/time`.
 - The drone's calib recorder: `/neurofly1/events`, `/neurofly1/vectornav/raw/common`, `/neurofly1/imu_sync`.
+- The drone's flight recorder has no common group. Stage 1 then reads the `sensor_msgs/Imu` topic instead
+  (`/neurofly1/imu`, or `--imu-topic`). Its values are the common group's unchanged, and each message has the same
+  header stamp as the `imu_sync` message from the same VN packet, which supplies the VN time.
 
 **Tested on the 2026-10-30 handheld bag** (`~/svh_1/silky_vn_2026-10-30-18-36-21`):
 - **Extraction:** 0 lost event packets; VN at 800.0 Hz with sample spacing 1.246–1.254 ms.
@@ -40,6 +43,21 @@ The bag needs the EVT3 event packets (`event_camera_msgs/EventPacket`) and the V
   - 3.3° from the nominal axis permutation (camera z = IMU x, x = −IMU y, y = −IMU z).
   - Time shift −2.35 ms.
 
+**Recalibration, 2026-12-11** (flight-recorder bags, no common group; copies in `ubuntu/dso/`):
+- **Intrinsics** from a checkerboard bag (`nf1_2026-12-11-18-38-53`, 112 s): fx 559.5, fy 559.8, cx 316.7, cy 234.4
+  (±2–3 px); reprojection 0.27/0.25 px over 46 views. Within 1.6σ of run 6, but cy is 5 px lower. Board corners sit
+  mostly in the image centre, so the edges are extrapolated.
+  Output: `calib_imu/processed/nf1_2026-12-11-18-38-53_intrinsics/e2calib/calibration/reconstruction-camchain.yaml`.
+- **Camera–IMU** from an AprilGrid bag (`nf1_2026-12-11-18-41-59`, 121 s), with those intrinsics:
+  - **Data:** 2440/2440 pulses paired at 0.38 µs RMS; one 11 ms IMU gap; board seen in 51% of frames.
+  - **Fit quality:** reprojection 0.44 px mean (std 0.25); normalized gyro/accel residual median 0.69/0.41.
+  - **Result:** camera at (30.4, 1.6, −22.7) mm in IMU axes; time shift −2.23 ms.
+  - **Compared with Dec 6:** rotation 0.8–1.0°, translation 5–6 mm, time shift ≤ 0.3 ms. About 0.5° of the rotation
+    is likely the principal-point change rather than the mount.
+  - Output: `calib_imu/processed/nf1_2026-12-11-18-41-59_imucam/kalibr/imucam-camchain-imucam.yaml`.
+- **Kalibr focal-length init** fails when no frame shows the whole board. Fix: `KALIBR_MANUAL_FOCAL_LENGTH_INIT=1`,
+  with the guess (about 560) on stdin through `docker run -i`.
+
 **Trigger edge.** The VN sends a 1 ms pulse every 50 ms. Which trigger polarity starts it depends on the VN's
 `syncOutPolarity`. With negative polarity (Oct 30 handheld bag), the 1 ms segment runs `p=1` → `p=0`. With positive
 polarity (Dec 6 drone bag), it runs `p=0` → `p=1`. `--edge onset` (the default) detects the edge that starts the short
@@ -50,12 +68,12 @@ segment. `--edge end` pairs the other edge, 1 ms later. `rising`/`falling` force
 
 | | |
 |---|---|
-| camera | SilkyEvCam 00001095, new lens; intrinsics `e2calib/docker/_out_6/calibration/reconstruction-camchain.yaml` (run 6) |
+| camera | SilkyEvCam 00001095, new lens; intrinsics from the 2026-12-11 checkerboard bag (below); run 6 (`docker/_out_6`) before that |
 | IMU | VN-100 on the drone's foam mount (not fully rigid, same as in flight); board size re-measured and correct |
 | target | `aprilgrid_5x7_40mm.yaml`: tag36h11, 5 rows × 7 columns (IDs 0–6 along the long side), 40 mm tags, 10 mm gaps |
 | recording | the drone's calib recorder (neurofly), bags in `/media/jackfrost/SANDISK SSD/ubuntu/dso/calib_imu/<session>/<take>` |
-| processing | `.../calib_imu/processed/<session>_<take>` (exFAT: the final chown fails harmlessly) |
-| result | `.../calib_imu/processed/silky1095_vn100_imucam_2026-12-06{,.zip}`: combined calibration, README, per-take reports |
+| processing | `.../calib_imu/processed/<session>_<take>` (exFAT: the final chown fails harmlessly; Kalibr's bag link becomes a copy) |
+| result | 2026-12-11: `.../calib_imu/processed/nf1_2026-12-11-18-41-59_imucam/kalibr/`; 2026-12-06: `.../silky1095_vn100_imucam_2026-12-06{,.zip}` |
 
 ```bash
 # calibrate one take (paths with spaces are fine; quote them)
